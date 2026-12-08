@@ -15,6 +15,7 @@ from ..models import Category, NewsletterAddress
 from ..settings_store import get_setting
 from .service import (
     MAX_EMAIL_BYTES,
+    UNKNOWN_ADDRESS_HEADER,
     UnknownAddress,
     address_of,
     create_email_feed,
@@ -68,7 +69,8 @@ async def receive_email(request: Request, session: Session) -> InboundOut:
     try:
         result = await ingest_message(session, bytes(body), recipient)
     except UnknownAddress as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Adresse inconnue") from exc
+        # Le marqueur distingue ce refus d'un 404 de proxy : sans lui, le Worker renvoie vers le secours.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Adresse inconnue", headers={UNKNOWN_ADDRESS_HEADER: "1"}) from exc
     await session.commit()
     return InboundOut(status=result.status, feed_id=result.feed_id, entry_id=result.entry_id)
 
@@ -102,6 +104,12 @@ class NewsletterAddressIn(BaseModel):
     label: str = Field(min_length=1, max_length=200)
     # Vrai : tout ce qui arrive à cette adresse va dans un seul flux, créé tout de suite.
     dedicated: bool = False
+    category_id: int | None = None
+
+
+class NewsletterAddressUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+    # Dossier des flux créés ensuite par une adresse de tri (les flux existants ne bougent pas).
     category_id: int | None = None
 
 
@@ -143,7 +151,7 @@ async def get_config(_: Auth, session: Session) -> NewsletterConfigOut:
 async def create_address(body: NewsletterAddressIn, _: Auth, session: Session) -> NewsletterAddressOut:
     label = body.label.strip()
     if not label:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Nom de l'adresse requis")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Nom de l'adresse requis")
     if body.category_id is not None and await session.get(Category, body.category_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Catégorie introuvable")
     token = new_token()
@@ -152,6 +160,25 @@ async def create_address(body: NewsletterAddressIn, _: Auth, session: Session) -
         feed = await create_email_feed(session, url=f"email:address:{token}", title=label, category_id=body.category_id)
         address.feed_id = feed.id
     session.add(address)
+    await session.commit()
+    await session.refresh(address)
+    return _out(address, await _domain(session))
+
+
+@router.patch("/addresses/{address_id}", response_model=NewsletterAddressOut)
+async def update_address(address_id: int, body: NewsletterAddressUpdate, _: Auth, session: Session) -> NewsletterAddressOut:
+    address = await session.get(NewsletterAddress, address_id)
+    if address is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Adresse introuvable")
+    if body.label is not None:
+        label = body.label.strip()
+        if not label:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Nom de l'adresse requis")
+        address.label = label
+    if "category_id" in body.model_fields_set:
+        if body.category_id is not None and await session.get(Category, body.category_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Catégorie introuvable")
+        address.category_id = body.category_id
     await session.commit()
     await session.refresh(address)
     return _out(address, await _domain(session))

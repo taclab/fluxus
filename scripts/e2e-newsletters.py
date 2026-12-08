@@ -9,6 +9,7 @@ Instance jetable uniquement : le parcours génère un nouveau secret du Worker (
 - Réception : flux créé pour l'expéditeur, article lisible (blocs aplatis, pas de pixel ni de texte
   d'aperçu), lien de désinscription, pas de bouton « article complet ».
 - Écran Abonnements : le flux est signalé comme newsletter.
+- Modification du nom d'une adresse depuis les paramètres.
 - Révocation depuis les paramètres : le mail suivant est refusé (404).
 """
 
@@ -105,6 +106,8 @@ def run(page, ctx, errors):
     created["feeds"].add(body["feed_id"])
     r = deliver(page, "mauvais-secret", sorting["email"], build("e2e-faux"))
     assert r.status == 401
+    r = deliver(page, secret, sorting["token"] + "@autre-domaine.example", build("e2e-domaine"))
+    assert r.status == 404 and r.headers.get("x-fluxus-unknown-address") == "1"
     r = deliver(page, secret, dedicated["email"], build(f"e2e-d-{int(time.time())}", sender="Autre <x@ailleurs-e2e.example>"))
     assert r.status == 202 and r.json()["feed_id"] == dedicated["feed_id"]
 
@@ -130,10 +133,18 @@ def run(page, ctx, errors):
     assert "Newsletter reçue par e-mail" in row.inner_text()
     assert "La Lettre E2E" in row.inner_text()
 
-    # --- Révocation
+    # --- Modification (nom et dossier des futurs flux)
     page.goto(BASE + "/settings#newsletters", wait_until="load")
     item = page.locator(f"[data-newsletter-address='{sorting['token']}']")
     item.wait_for(timeout=30000)
+    item.get_by_role("button", name="Modifier l’adresse").click()
+    page.fill("[data-testid=newsletter-edit-label]", "E2E tri renommée")
+    page.click("[data-testid=newsletter-edit-save]")
+    item.get_by_text("E2E tri renommée").wait_for(timeout=10000)
+    assert next(a for a in config(page)["addresses"] if a["id"] == sorting["id"])["label"] == "E2E tri renommée"
+    results["edited"] = True
+
+    # --- Révocation
     item.get_by_role("button", name="Révoquer").click()
     page.click("[data-testid=confirm-ok]")
     item.wait_for(state="detached", timeout=10000)

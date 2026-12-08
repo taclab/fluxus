@@ -25,12 +25,12 @@ function fakeMessage(raw = 'Subject: x\r\n\r\ny') {
   }
 }
 
-async function deliver(status, { throws = false, message = fakeMessage() } = {}) {
+async function deliver(status, { throws = false, message = fakeMessage(), headers = {} } = {}) {
   const seen = []
   globalThis.fetch = async (url, init) => {
     seen.push({ url: String(url), init })
     if (throws) throw new Error('réseau')
-    return new Response('{}', { status })
+    return new Response('{}', { status, headers })
   }
   await worker.email(message, env)
   return { calls: message.calls, seen }
@@ -44,9 +44,14 @@ test('202 : rien de plus', async () => {
   assert.deepEqual(calls, { forward: [], reject: [] })
 })
 
-test('404 : adresse inconnue rejetée', async () => {
-  const { calls } = await deliver(404)
+test('404 de Fluxus : adresse inconnue rejetée', async () => {
+  const { calls } = await deliver(404, { headers: { 'X-Fluxus-Unknown-Address': '1' } })
   assert.deepEqual(calls, { forward: [], reject: ['Adresse inconnue'] })
+})
+
+test('404 sans marqueur (proxy, mauvaise URL) : renvoi vers le secours', async () => {
+  const { calls } = await deliver(404)
+  assert.deepEqual(calls, { forward: ['moi@example.org'], reject: [] })
 })
 
 test('erreur serveur ou réseau : renvoi vers le secours', async () => {

@@ -47,7 +47,14 @@ Until a secret exists, Fluxus refuses every incoming message.
 In the Cloudflare dashboard, open your domain → **Email** → **Email Routing**:
 
 1. Enable Email Routing if it is not already, then in its settings add the subdomain
-   (`news.example.com`). Cloudflare adds the MX and SPF records for it.
+   (`news.example.com`). Cloudflare adds the MX and SPF records for it. Do not create any other
+   record for the subdomain (no A, no CNAME: a CNAME cannot coexist with MX records).
+
+   Enabling Email Routing also puts Cloudflare's MX records on the main domain. If the dashboard
+   reports existing MX records that conflict, they are what receives the domain's mail today (often
+   a forwarding service, for instance the one that verified a Gmail "Send mail as" alias). Recreate
+   those forwards as Email Routing rules before deleting the old records. Sending through Gmail's
+   SMTP is not affected.
 2. **Destination addresses**: add your fallback mailbox and confirm it from the email Cloudflare
    sends. Only verified addresses can receive forwarded mail.
 
@@ -57,8 +64,10 @@ In the Cloudflare dashboard, open your domain → **Email** → **Email Routing*
 
 The Worker is `cloudflare/email-worker/worker.js` in this repository. Two ways to deploy it:
 
-**From the dashboard.** Email Routing → **Email Workers** → create a Worker, replace its code with
-the content of `worker.js`, deploy. Then, in the Worker's **Settings → Variables and Secrets**:
+**From the dashboard.** Workers & Pages → **Create** → **Start with Hello World!**, name it (for
+example `fluxus-newsletters`), deploy; then **Edit code**, replace the code with the content of
+`worker.js`, deploy again. The HTTP preview of the editor shows nothing useful: the Worker only
+handles email. Then, in the Worker's **Settings → Variables and Secrets**:
 
 | Name | Type | Value |
 |---|---|---|
@@ -77,8 +86,22 @@ npx wrangler secret put FLUXUS_SECRET    # paste the secret
 
 ### 5. Route the subdomain to the Worker
 
-Email Routing → **Routing rules** → **Catch-all address** (for the subdomain) → action
-**Send to a Worker** → choose the Worker you deployed → enable the rule.
+Email Routing → **Routing rules** → **Catch-all address** → action **Send to a Worker** → choose
+the Worker you deployed → **enable** the rule.
+
+The catch-all covers the whole zone, main domain included. Custom address rules (for example
+`you@example.com → your mailbox`) take precedence over it and keep working; any other address goes
+to the Worker, and Fluxus rejects every recipient outside the receiving domain.
+
+Check that the Worker can reach Fluxus from the Internet:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -d x https://fluxus.example.com/api/inbound/email
+```
+
+`401` is expected (unsigned request). Anything else (`404`, `403`, a login page) means a reverse
+proxy or an access control in front of Fluxus blocks the route: let `POST /api/inbound/email`
+through.
 
 ### 6. Create an address and subscribe
 
@@ -93,6 +116,11 @@ as an article of the new feed; open it and click the confirmation link.
   newsletters. Feeds are created on the first email, in the folder chosen for the address.
 - **Dedicated address**: everything sent to it lands in one feed, created right away with the
   address's name. Handy for a single newsletter, or to see which sender leaks your address.
+- The **name** of an address, and the folder where a sorting address creates its feeds, can be
+  edited (pencil icon); feeds already created stay where they are. A sorting address names each
+  feed after the newsletter's sender, since one address serves several newsletters; rename a feed
+  in its own settings, the name is kept for the next issues. A dedicated address names its feed
+  after itself.
 - **Revoking** an address makes Cloudflare reject the next emails sent to it; its feeds and articles
   stay. Deleting the feed of a dedicated address revokes the address too.
 - Pausing a newsletter feed (feed settings) drops its new issues silently.
@@ -121,8 +149,8 @@ that instance's secret (the secret itself is never exported).
 | Fluxus answers | The Worker |
 |---|---|
 | 202 | nothing more: the newsletter is in Fluxus |
-| 404 (unknown or revoked address) | rejects the message at Cloudflare |
-| anything else, timeout (25 s), network error | forwards the message to `FALLBACK_ADDRESS` |
+| 404 with `X-Fluxus-Unknown-Address: 1` (unknown or revoked address, or another domain) | rejects the message at Cloudflare |
+| anything else (including a 404 without that header, from a proxy or a wrong URL), timeout (25 s), network error | forwards the message to `FALLBACK_ADDRESS` |
 | — message over 15 MiB | forwards it to `FALLBACK_ADDRESS` without calling Fluxus |
 
 Errors are never turned into rejections: a newsletter that receives bounces may unsubscribe you.
@@ -143,6 +171,11 @@ Errors are never turned into rejections: a newsletter that receives bounces may 
   the Worker logs (Cloudflare → Workers → your Worker → Logs): `HTTP 401` means the secret differs
   between the Worker and Fluxus, `HTTP 503` that no secret is set in Fluxus or a backup import was
   running.
-- **The sender gets a bounce "Adresse inconnue"**: the address was revoked or mistyped.
-- **Nothing arrives anywhere**: check that the catch-all rule of the subdomain is enabled and points
-  to the Worker, and that the MX records of the subdomain are Cloudflare's.
+- **The sender gets a bounce `555 5.7.1 Adresse inconnue`**: Fluxus does not know the address: it
+  was revoked, mistyped, created on another instance, or sent to a domain other than the receiving
+  domain.
+- **The sender gets a bounce `550 5.1.1 Address does not exist`**: Cloudflare found no rule for the
+  address, so the Worker was not called. Enable the catch-all rule and point it to the Worker.
+- **Nothing arrives anywhere**: check that the MX records of the subdomain are Cloudflare's.
+- **After updating Fluxus**: when the changelog says so, paste the new `worker.js` into the Worker
+  (Edit code → Deploy); its variables and secret stay.

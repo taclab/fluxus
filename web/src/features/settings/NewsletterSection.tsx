@@ -4,7 +4,7 @@
  */
 
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Copy, ExternalLink, Mail, Trash2 } from 'lucide-react'
+import { Copy, ExternalLink, Mail, Pencil, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { api, apiUrl, unwrap, type Schemas } from '../../api/client'
@@ -18,6 +18,7 @@ import { syncNow } from '../../sync/engine'
 
 type Config = Schemas['NewsletterConfigOut']
 type Address = Schemas['NewsletterAddressOut']
+type Category = { id: number; title: string }
 
 const GUIDE_URL = 'https://github.com/taclab/fluxus/blob/main/docs/NEWSLETTERS.md'
 
@@ -196,33 +197,17 @@ function AddressList({ config, onChanged, onCopy }: { config: Config; onChanged:
         <p className="text-sm text-muted">{ta.empty}</p>
       ) : (
         <ul className="rounded-lg border border-app divide-y divide-app">
-          {config.addresses.map((a) => {
-            const feed = feeds?.find((f) => f.id === a.feed_id)
-            const shown = a.email ?? a.token
-            return (
-              <li key={a.id} className="flex items-start gap-3 px-3 py-2.5" data-newsletter-address={a.token}>
-                <Mail className="mt-0.5 size-4 shrink-0 text-muted" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-app">{a.label}</div>
-                  <div className="truncate font-mono text-xs text-app" title={shown}>
-                    {shown}
-                  </div>
-                  <div className="text-xs text-muted">
-                    {a.feed_id ? ta.dedicatedTo(feed?.title ?? a.label) : ta.sorted} · {ta.received(a.received_count)}
-                    {a.last_received_at && ` · ${ta.lastReceived(agoDate(a.last_received_at))}`}
-                  </div>
-                </div>
-                {a.email && (
-                  <IconButton label={ta.copy} size="sm" onClick={() => onCopy(a.email!)}>
-                    <Copy className="size-4" />
-                  </IconButton>
-                )}
-                <IconButton label={ta.revoke} size="sm" onClick={() => void revoke(a)} className="hover:text-red-600">
-                  <Trash2 className="size-4" />
-                </IconButton>
-              </li>
-            )
-          })}
+          {config.addresses.map((a) => (
+            <AddressRow
+              key={a.id}
+              address={a}
+              feedTitle={feeds?.find((f) => f.id === a.feed_id)?.title}
+              categories={categories ?? []}
+              onChanged={onChanged}
+              onCopy={onCopy}
+              onRevoke={() => void revoke(a)}
+            />
+          ))}
         </ul>
       )}
 
@@ -255,5 +240,120 @@ function AddressList({ config, onChanged, onCopy }: { config: Config; onChanged:
         </Button>
       </div>
     </div>
+  )
+}
+
+function AddressRow({
+  address: a,
+  feedTitle,
+  categories,
+  onChanged,
+  onCopy,
+  onRevoke,
+}: {
+  address: Address
+  feedTitle: string | undefined
+  categories: Category[]
+  onChanged: () => void
+  onCopy: (text: string) => void
+  onRevoke: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [label, setLabel] = useState(a.label)
+  const [categoryId, setCategoryId] = useState(a.category_id ? String(a.category_id) : '')
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  const t = useT()
+  const ta = t.newsletters.addresses
+  const shown = a.email ?? a.token
+  const dedicated = a.feed_id !== null
+
+  function startEdit() {
+    setLabel(a.label)
+    setCategoryId(a.category_id ? String(a.category_id) : '')
+    setEditing(true)
+  }
+
+  async function save() {
+    setBusy(true)
+    try {
+      const body = dedicated ? { label: label.trim() } : { label: label.trim(), category_id: categoryId ? Number(categoryId) : null }
+      unwrap(await api().PATCH('/api/newsletters/addresses/{address_id}', { params: { path: { address_id: a.id } }, body }))
+      toast(ta.saved, 'success')
+      setEditing(false)
+      onChanged()
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t.common.error, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li className="flex items-start gap-3 px-3 py-2.5" data-newsletter-address={a.token}>
+      <Mail className="mt-0.5 size-4 shrink-0 text-muted" />
+      <div className="min-w-0 flex-1">
+        {editing ? (
+          <div className="space-y-2">
+            <div className="truncate font-mono text-xs text-app" title={shown}>
+              {shown}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label={ta.labelLabel}>
+                <Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={200} autoFocus data-testid="newsletter-edit-label" />
+              </Field>
+              {dedicated ? (
+                <p className="self-end text-xs text-muted">{ta.dedicatedFolderHint}</p>
+              ) : (
+                <Field label={ta.folder} hint={ta.folderHint}>
+                  <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} data-testid="newsletter-edit-folder">
+                    <option value="">{t.feeds.add.noCategory}</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button variant="primary" size="sm" onClick={() => void save()} loading={busy} disabled={!label.trim()} data-testid="newsletter-edit-save">
+                {t.common.save}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                {t.common.cancel}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="text-sm font-medium text-app">{a.label}</div>
+            <div className="truncate font-mono text-xs text-app" title={shown}>
+              {shown}
+            </div>
+            <div className="text-xs text-muted">
+              {dedicated ? ta.dedicatedTo(feedTitle ?? a.label) : ta.sorted} · {ta.received(a.received_count)}
+              {a.last_received_at && ` · ${ta.lastReceived(agoDate(a.last_received_at))}`}
+            </div>
+          </>
+        )}
+      </div>
+      {!editing && (
+        <>
+          {a.email && (
+            <IconButton label={ta.copy} size="sm" onClick={() => onCopy(a.email!)}>
+              <Copy className="size-4" />
+            </IconButton>
+          )}
+          <IconButton label={ta.edit} size="sm" onClick={startEdit}>
+            <Pencil className="size-4" />
+          </IconButton>
+          <IconButton label={ta.revoke} size="sm" onClick={onRevoke} className="hover:text-red-600">
+            <Trash2 className="size-4" />
+          </IconButton>
+        </>
+      )}
+    </li>
   )
 }

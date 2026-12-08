@@ -347,7 +347,8 @@ sous-domaine (règle « catch-all ») et le confie à l'Email Worker du dépôt,
    vecteur commun (`tests/test_newsletter_parse.py`, `worker.test.mjs`).
 2. **`service.ingest_message(raw, destinataire)`**, indépendant du transport : garde de maintenance,
    verrou sur l'adresse (`FOR UPDATE` : deux mails simultanés ne créent ni deux flux ni deux
-   articles), adresse inconnue → 404 (le Worker rejette le mail). Flux de l'adresse dédiée, sinon
+   articles), destinataire hors du domaine de réception ou adresse inconnue → 404 marqué
+   `X-Fluxus-Unknown-Address: 1` (le Worker rejette le mail). Flux de l'adresse dédiée, sinon
    flux de l'expéditeur créé à la première réception. Flux en pause : mail ignoré. Doublon de
    `Message-ID` : ignoré.
 3. **`parse.parse_email`** (pur) : partie HTML (sinon texte mis en paragraphes), éléments masqués et
@@ -360,7 +361,8 @@ sous-domaine (règle « catch-all ») et le confie à l'Email Worker du dépôt,
    et résumés automatiques sous quotas.
 
 Le Worker renvoie vers l'adresse de secours tout ce que Fluxus n'a pas accepté (erreur, délai,
-mail trop gros), jamais de rejet hors 404 : une liste qui reçoit des rebonds peut désinscrire.
+mail trop gros, 404 sans le marqueur, venu d'un proxy ou d'une mauvaise URL), jamais de rejet hors
+du 404 marqué : une liste qui reçoit des rebonds peut désinscrire.
 
 ## 6. API HTTP
 
@@ -378,7 +380,7 @@ mention) :
 | sync | `GET sync` (renvoie aussi `smart_feeds` ; `server_time` = horizon de visibilité des commits), `POST sync` (par champ, renvoie `conflicts`) |
 | flux intelligents | `GET/POST smart-feeds`, `GET/PUT/DELETE smart-feeds/{id}` (PUT ré-applique seulement si la définition change), `POST smart-feeds/preview`, `POST smart-feeds/{id}/summarize-all` |
 | réglages | `GET/PATCH settings` (disposition du tableau de bord versionnée : `dashboard_layout_version`, `PATCH` exige `dashboard_layout_base_version`, 409 avec la disposition courante si périmée), `GET settings/stats` |
-| newsletters | `GET newsletters` (domaine, secret configuré, adresses), `POST newsletters/addresses`, `DELETE newsletters/addresses/{id}`, `POST newsletters/secret` (nouveau secret, renvoyé une seule fois) ; `POST inbound/email`** (mail brut de l'Email Worker) |
+| newsletters | `GET newsletters` (domaine, secret configuré, adresses), `POST newsletters/addresses`, `PATCH newsletters/addresses/{id}` (nom, dossier des futurs flux), `DELETE newsletters/addresses/{id}`, `POST newsletters/secret` (nouveau secret, renvoyé une seule fois) ; `POST inbound/email`** (mail brut de l'Email Worker) |
 | système | `GET health`* |
 
 \* sans authentification (`POST devices` exige le mot de passe dans le corps). \*\* sans session : signature HMAC du Worker (voir 5.7).

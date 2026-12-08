@@ -5,7 +5,7 @@ from __future__ import annotations
 from email.message import EmailMessage
 
 from fluxus.newsletters.parse import clean_newsletter_html, parse_email
-from fluxus.newsletters.service import sign, token_of, verify_signature
+from fluxus.newsletters.service import domain_of, sign, token_of, verify_signature
 
 # Gabarit typique d'un routeur d'e-mails : texte d'aperçu masqué, tableaux de mise en page imbriqués,
 # espaceurs, commentaires conditionnels Outlook, pixel de suivi, image hébergée en pièce jointe.
@@ -142,3 +142,5 @@ WORKER_VECTOR = "22c7dc70d412d831a39876e6f568def38f2beb553c83e4648bcdc150dc0aa6f
 def test_token_of():
     assert token_of("K7F3Q9@News.Example.org") == "k7f3q9"
     assert token_of("<k7f3q9@news.example.org>") == "k7f3q9"
+    assert domain_of("<K7F3Q9@News.Example.org.>") == "news.example.org"
+    assert domain_of("sans-arobase") == ""

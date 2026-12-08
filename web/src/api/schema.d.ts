@@ -504,7 +504,8 @@ export interface paths {
         delete: operations["delete_address_api_newsletters_addresses__address_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Address */
+        patch: operations["update_address_api_newsletters_addresses__address_id__patch"];
         trace?: never;
     };
     "/api/newsletters/secret": {
@@ -1284,6 +1285,13 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** NewsletterAddressUpdate */
+        NewsletterAddressUpdate: {
+            /** Label */
+            label?: string | null;
+            /** Category Id */
+            category_id?: number | null;
         };
         /** NewsletterConfigOut */
         NewsletterConfigOut: {
@@ -2710,6 +2718,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_address_api_newsletters_addresses__address_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                address_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewsletterAddressUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsletterAddressOut"];
+                };
             };
             /** @description Validation Error */
             422: {

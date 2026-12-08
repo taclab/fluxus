@@ -80,6 +80,22 @@ async def test_setup_domain_and_addresses(client: AsyncClient):
     state.update(main=main, dedicated=dedicated, category_id=cat["id"])
 
 
+async def test_edit_address(client: AsyncClient):
+    other = (await client.post("/api/categories", json={"title": "Autres"})).json()
+    url = f"/api/newsletters/addresses/{state['main']['id']}"
+    r = await client.patch(url, json={"label": "  Renommée "})
+    assert r.status_code == 200 and r.json()["label"] == "Renommée" and r.json()["category_id"] == state["category_id"]
+    r = await client.patch(url, json={"category_id": None})
+    assert r.json()["category_id"] is None and r.json()["label"] == "Renommée"
+    assert (await client.patch(url, json={"category_id": 999999})).status_code == 404
+    assert (await client.patch(url, json={"label": "   "})).status_code == 422
+    assert (await client.patch("/api/newsletters/addresses/999999", json={"label": "x"})).status_code == 404
+    r = await client.patch(url, json={"label": "Principale", "category_id": other["id"]})
+    assert r.json()["category_id"] == other["id"]
+    # Retour au dossier d'origine pour la suite.
+    await client.patch(url, json={"category_id": state["category_id"]})
+
+
 async def test_inbound_refused_until_secret_then_checks_signature(client: AsyncClient):
     raw = build_email()
     to = state["main"]["email"]
@@ -106,7 +122,13 @@ async def test_inbound_refused_until_secret_then_checks_signature(client: AsyncC
     ts = str(int(time.time() * 1000))
     other = sign(state["secret"], ts, f"autre@{DOMAIN}", raw)
     assert (await deliver(client, raw, to, ts=ts, signature=other)).status_code == 401
-    assert (await deliver(client, raw, f"inconnu12345@{DOMAIN}")).status_code == 404
+    unknown = await deliver(client, raw, f"inconnu12345@{DOMAIN}")
+    assert unknown.status_code == 404 and unknown.headers["x-fluxus-unknown-address"] == "1"
+    # Bon jeton sur un autre domaine de la zone (catch-all Cloudflare) : refusé aussi.
+    foreign = await deliver(client, raw, f"{state['main']['token']}@example.org")
+    assert foreign.status_code == 404 and foreign.headers["x-fluxus-unknown-address"] == "1"
+    # Un 404 ordinaire (route inconnue) ne porte pas le marqueur : le Worker renvoie vers le secours.
+    assert "x-fluxus-unknown-address" not in (await client.post("/api/inbound/nulle-part")).headers
     r = await client.post("/api/inbound/email", content=b"x", headers={"Content-Length": str(20 * 1024 * 1024), "X-Fluxus-To": to})
     assert r.status_code == 413
 

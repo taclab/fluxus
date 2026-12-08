@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import maintenance
 from ..models import Entry, Feed, NewsletterAddress, Setting
-from ..settings_store import decrypt, encrypt
+from ..settings_store import decrypt, encrypt, get_setting
 from .parse import ParsedEmail, parse_email
 
 # Réglage interne (jamais exporté ni renvoyé par /api/settings), chiffré comme les clés API.
@@ -29,6 +29,8 @@ SECRET_SETTING = "_newsletter_secret"
 # vers l'adresse de secours (une newsletter dépasse rarement quelques centaines de Ko).
 MAX_EMAIL_BYTES = 15 * 1024 * 1024
 SIGNATURE_WINDOW_SECONDS = 300
+# En-tête du 404 « adresse inconnue » : seul refus que le Worker transforme en rejet du mail.
+UNKNOWN_ADDRESS_HEADER = "X-Fluxus-Unknown-Address"
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"  # sans l, o, 0, 1 : se recopie sans erreur
 TOKEN_LENGTH = 12  # 60 bits : impossible à deviner, même en essayant des adresses en masse
 
@@ -43,6 +45,10 @@ def new_token() -> str:
 
 def token_of(recipient: str) -> str:
     return recipient.strip().strip("<>").rpartition("@")[0].lower() if "@" in recipient else recipient.strip().lower()
+
+
+def domain_of(recipient: str) -> str:
+    return recipient.strip().strip("<>").rpartition("@")[2].lower().rstrip(".") if "@" in recipient else ""
 
 
 def address_of(token: str, domain: str | None) -> str | None:
@@ -144,6 +150,10 @@ async def ingest_message(session: AsyncSession, raw: bytes, recipient: str) -> I
     from ..fetcher.service import after_new_entries
 
     await maintenance.guard(session)
+    # Le catch-all de Cloudflare couvre toute la zone : seul le domaine de réception réglé compte.
+    domain = (await get_setting(session, "newsletter_domain") or "").strip().lower()
+    if domain and domain_of(recipient) != domain:
+        raise UnknownAddress(recipient)
     # Verrou sur l'adresse : deux mails simultanés pour elle ne créent ni deux flux ni deux articles.
     address = (
         await session.execute(select(NewsletterAddress).where(NewsletterAddress.token == token_of(recipient)).with_for_update())

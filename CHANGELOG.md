@@ -4,6 +4,20 @@ Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/). 
 `backend/fluxus/__init__.py` (renvoyé par `/api/health`) et de `web/package.json` ; chaque version
 porte un tag git `vX.Y.Z`.
 
+## 1.0.8 — 8 décembre 2026
+
+### Nouveautés
+- Newsletters : le nom d'une adresse et le dossier des flux qu'elle crée se modifient depuis
+  *Paramètres → Newsletters* (crayon sur la ligne de l'adresse).
+
+### Corrections
+- Email Worker : seul le 404 « adresse inconnue » de Fluxus (marqué par l'en-tête
+  `X-Fluxus-Unknown-Address`) fait rejeter un mail. Un 404 d'un reverse proxy ou d'une mauvaise
+  `FLUXUS_URL` renvoie désormais le mail vers l'adresse de secours au lieu de le perdre.
+  **Recoller `cloudflare/email-worker/worker.js` dans le Worker** après la mise à jour.
+- Fluxus refuse les mails adressés à un autre domaine que le domaine de réception réglé (le
+  catch-all de Cloudflare couvre toute la zone, domaine principal compris).
+
 ## 1.0.7 — 26 novembre 2026
 
 ### Nouveautés
